@@ -944,6 +944,67 @@
     return merged;
   }
 
+  // ---------------------------------------------------------------- painting on a layer (js/paint.js)
+
+  /** Why this layer's picture cannot be painted on, or '' if it can. */
+  function paintProblem(layer) {
+    if (shaderOf(layer)) return t`「${layer.name}」是動態圖層,畫面是程式算出來的,沒有可以塗改的圖片。`;
+    if (isVideo(layer)) return t`「${layer.name}」是影片圖層,不能直接在上面畫。`;
+    if (!images.get(layer.imageId)) return t`這個圖層沒有圖片。`;
+    return '';
+  }
+
+  /**
+   * The other visible layers as they sit around this layer's picture, for painting in context:
+   * two canvases in the picture's own frame (scaled by `k`), one of everything behind the layer
+   * and one of everything in front of it. Drawn from the preview copies, so they are soft when
+   * zoomed in; parallax zoom is left out.
+   */
+  function paintContext(layer, k) {
+    const entry = images.get(layer.imageId);
+    const { W, H } = previewSize();
+    const s = coverScale(entry, W, H) * layer.scale;
+    const make = (layers) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(entry.w * k));
+      canvas.height = Math.max(1, Math.round(entry.h * k));
+      const ctx = canvas.getContext('2d');
+      // The inverse of bakeInto's placement: wallpaper canvas -> picture pixels.
+      ctx.scale(k, k);
+      ctx.translate(entry.w / 2, entry.h / 2);
+      ctx.scale(1 / (layer.flip ? -s : s), 1 / s);
+      ctx.rotate(-layer.rotation * Math.PI / 180);
+      ctx.translate(-(W / 2 + layer.x * W), -(H / 2 + layer.y * H));
+      for (const other of layers) {
+        ctx.globalCompositeOperation = compositeOf(other);
+        ctx.drawImage(sceneCanvas(other, W, H, 3, 0, 0), 0, 0, W, H);
+      }
+      return canvas;
+    };
+    const others = drawOrder().filter((l) => l !== layer);
+    const order = state.layers.slice().sort((a, b) => b.depth - a.depth);
+    const at = order.indexOf(layer);
+    return {
+      behind: make(others.filter((l) => order.indexOf(l) < at)),
+      front: make(others.filter((l) => order.indexOf(l) > at)),
+      opacity: layer.opacity,
+    };
+  }
+
+  /** Puts a painted canvas in place of the layer's picture, as one undo step. */
+  async function paintApply(layer, canvas) {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const before = images.get(layer.imageId);
+    // Stays a JPEG only if it was one and nothing was erased: a big PNG is slow to keep and autosave.
+    const jpeg = /^data:image\/jpeg/.test(before.src || '') && isOpaque(ctx, canvas.width, canvas.height);
+    const imageId = await registerImage(canvas.toDataURL(jpeg ? 'image/jpeg' : 'image/png', 0.95));
+    // The drawing it was made from no longer describes it.
+    images.get(imageId).source = { type: 'painted' };
+    layer.imageId = imageId;
+    refresh();
+    commit();
+  }
+
   /**
    * Moves a layer to just in front of (or behind) another in the list. The stack keeps the same
    * set of depths; the layers trade them, so the spacing the scene was built with is preserved.
@@ -1178,6 +1239,9 @@
       }
     });
     $('replaceImageBtn').addEventListener('click', () => $('replaceInput').click());
+    $('paintBtn').addEventListener('click', () => {
+      if (selected()) window.WallPaint.open(selected().id);
+    });
   }
 
   function syncProperties() {
@@ -1193,6 +1257,9 @@
       $('blendRow').hidden = !video;
       $('cropRow').hidden = video;
       $('layerBlend').value = layer.blend || 'normal';
+      const unpaintable = paintProblem(layer);
+      $('paintBtn').disabled = !!unpaintable;
+      $('paintBtn').title = unpaintable || t`用畫筆、橡皮擦直接修改這個圖層的圖片`;
       // Merging bakes both layers into one picture, so it needs a layer behind that can be baked.
       const behind = layerBehind(layer);
       const problem = behind ? mergeProblem([layer, behind]) : t`這是最遠的圖層,後面沒有可以合併的圖層。`;
@@ -2667,6 +2734,9 @@
       if (entry.source.type === 'merged') {
         throw new Error(`This layer was merged from ${entry.source.from.map((n) => `"${n}"`).join(', ')}, so it is one picture now and has no editable source. Draw it again with update_layer_art if it needs changing.`);
       }
+      if (entry.source.type === 'painted') {
+        throw new Error('This layer was painted on by hand in the editor, so it is a plain picture now and has no editable source. Look at it with view_canvas; draw it again with update_layer_art only if the person asks for that, since it would discard their painting.');
+      }
       return entry.source;
     },
 
@@ -2735,6 +2805,17 @@
       refresh();
       commit();
       return layer;
+    },
+    /** For js/paint.js: painting straight onto a layer's picture. */
+    paint: {
+      problem: (id) => paintProblem(layerById(id)),
+      picture(id) {
+        const layer = layerById(id);
+        const entry = images.get(layer.imageId);
+        return { el: entry.el, w: entry.w, h: entry.h, name: layer.name };
+      },
+      context: (id, k) => paintContext(layerById(id), k),
+      apply: (id, canvas) => paintApply(layerById(id), canvas),
     },
     refresh,
     buildPackZip,

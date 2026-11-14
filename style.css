@@ -461,6 +461,69 @@ select.small { padding: 4px 8px; font-size: 13px; }
   .phone-view { border-left: none; }
 }
 
+/* ---- painting on a layer (js/paint.js) ---- */
+.paint-dialog { width: min(1320px, calc(100vw - 32px)); }
+.paint-dialog[open] { display: flex; flex-direction: column; gap: 8px; height: min(920px, calc(100vh - 48px)); overflow: auto; }
+.paint-dialog .hint { margin: 0; }
+.paint-dialog .dialog-actions { margin-top: 0; align-items: center; }
+.paint-spacer { flex: 1; }
+.paint-body { display: flex; gap: 12px; flex: 1; min-height: 300px; }
+.paint-side { width: 264px; flex: none; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; padding-right: 2px; }
+.paint-tools { display: flex; gap: 6px; }
+.paint-tools button { flex: 1; }
+.paint-tools [data-tool].active { border-color: var(--accent); color: var(--text); background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--accent); }
+.paint-settings { display: flex; gap: 10px; align-items: center; }
+.paint-tip { width: 64px; height: 64px; flex: none; border-radius: 8px; border: 1px solid var(--line); }
+.paint-sliders { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.paint-slider { display: grid; grid-template-columns: 1fr 58px; gap: 2px 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.paint-slider span { grid-column: 1 / -1; }
+.paint-slider input[type="range"] { width: 100%; min-width: 0; accent-color: var(--accent); }
+.paint-dialog input[type="number"], .paint-dialog input[type="text"] {
+  width: 100%; min-width: 0; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px;
+}
+.paint-color { display: flex; flex-direction: column; gap: 8px; }
+.paint-sv, .paint-strip { width: 100%; border-radius: 6px; border: 1px solid var(--line); cursor: crosshair; touch-action: none; display: block; }
+.paint-sv { aspect-ratio: 3 / 2; }
+.paint-strip { height: 18px; }
+.paint-color-row { display: flex; align-items: center; gap: 8px; }
+.paint-swatch, .paint-chip {
+  --color: transparent;
+  background:
+    linear-gradient(var(--color), var(--color)),
+    repeating-conic-gradient(#8a8d99 0% 25%, #c9cbd3 0% 50%) 0 0 / 10px 10px;
+}
+.paint-swatch { width: 34px; height: 28px; flex: none; border-radius: 6px; border: 1px solid var(--line); }
+.paint-alpha-num { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.paint-dialog .paint-alpha-num input { width: 52px; }
+.paint-recent-row { display: flex; flex-direction: column; gap: 4px; }
+.paint-recent { display: flex; flex-wrap: wrap; gap: 5px; }
+.paint-chip { width: 22px; height: 22px; padding: 0; border-radius: 5px; border: 1px solid var(--line); cursor: pointer; }
+.paint-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.paint-stage {
+  position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 8px;
+  background: #0d0e12; border: 1px solid var(--line); cursor: crosshair; touch-action: none; user-select: none;
+}
+.paint-stage.can-pan { cursor: grab; }
+.paint-stage.panning { cursor: grabbing; }
+.paint-view {
+  --check: 16px;
+  position: absolute; left: 0; top: 0; transform-origin: 0 0;
+  background: repeating-conic-gradient(#3a3d4a 0% 25%, #555a6c 0% 50%) 0 0 / calc(var(--check) * 2) calc(var(--check) * 2);
+  box-shadow: 0 0 0 1px var(--line);
+}
+/* The app shows black wherever no layer paints. */
+.paint-view.in-context { background: #000; }
+.paint-view canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.paint-view.pixelated canvas { image-rendering: pixelated; }
+.paint-cursor {
+  position: absolute; border-radius: 50%; pointer-events: none;
+  border: 1px solid #fff; box-shadow: 0 0 0 1px #000, inset 0 0 0 1px #000;
+}
+.paint-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.paint-bar .toggle { margin: 0 8px 0 0; }
+.paint-zoom { min-width: 44px; text-align: center; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
 /* ---- inside the phone app (js/phone.js): one column, the preview on top, one panel at a time ---- */
 .app-mode body { overflow: hidden; }
 .app-mode .toolbar { flex-wrap: nowrap; gap: 8px; padding: 8px 10px; }
@@ -491,3 +554,7 @@ select.small { padding: 4px 8px; font-size: 13px; }
 .app-mode .annotate-body { flex-direction: column; }
 .app-mode .annotate-side { width: auto; flex: none; max-height: 34vh; }
 .app-mode .annotate-stage { flex: 1; min-height: 0; }
+.app-mode .paint-body { flex-direction: column-reverse; }
+.app-mode .paint-side { width: auto; max-height: 38vh; }
+.app-mode .paint-main { min-height: 40vh; }
+.app-mode .paint-keys { display: none; }

@@ -125,6 +125,7 @@
         </label>
         <div class="button-row">
           <button id="replaceImageBtn" class="small">更換檔案</button>
+          <button id="paintBtn" class="small">繪圖編輯</button>
           <button id="duplicateBtn" class="small">複製圖層</button>
           <button id="mergeDownBtn" class="small">向下合併</button>
           <button id="deleteBtn" class="small danger">刪除</button>
@@ -222,6 +223,80 @@
       <span id="annotateCount" class="hint"></span>
       <button id="annotateCancel" class="small" type="button">取消</button>
       <button id="annotateApply" class="small primary" type="button" disabled>加到助手</button>
+    </div>
+  </dialog>
+
+  <dialog id="paintDialog" class="dialog paint-dialog" aria-labelledby="paintTitle">
+    <h2 id="paintTitle" class="dialog-title">直接編輯圖層</h2>
+    <div class="paint-body">
+      <div class="paint-side">
+        <div id="paintTools" class="paint-tools" role="group" aria-label="工具">
+          <button class="small" type="button" data-tool="brush" title="畫筆 (B)">畫筆</button>
+          <button class="small" type="button" data-tool="eraser" title="橡皮擦 (E)">橡皮擦</button>
+          <button class="small" type="button" data-tool="picker" title="取色 (I);用其他工具時按住 Alt 或用右鍵也能取色">取色</button>
+        </div>
+        <div class="paint-settings">
+          <canvas id="paintTip" class="paint-tip" width="64" height="64" aria-hidden="true"></canvas>
+          <div class="paint-sliders">
+            <label class="paint-slider"><span>筆刷大小</span>
+              <input id="paintSize" type="range" min="0" max="1" step="0.001" aria-label="筆刷大小">
+              <input id="paintSizeNum" type="number" min="1" max="1000" step="1" aria-label="筆刷大小(像素)">
+            </label>
+            <label class="paint-slider"><span>強度</span>
+              <input id="paintStrength" type="range" min="1" max="100" step="1" aria-label="強度">
+              <input id="paintStrengthNum" type="number" min="1" max="100" step="1" aria-label="強度(百分比)">
+            </label>
+            <label class="paint-slider"><span>邊緣柔化</span>
+              <input id="paintFalloff" type="range" min="0" max="100" step="1" aria-label="邊緣柔化">
+              <input id="paintFalloffNum" type="number" min="0" max="100" step="1" aria-label="邊緣柔化(百分比)">
+            </label>
+          </div>
+        </div>
+        <p id="paintToolHint" class="hint"></p>
+        <div class="paint-color">
+          <canvas id="paintSV" class="paint-sv" width="240" height="160" role="img" aria-label="飽和度與亮度"></canvas>
+          <canvas id="paintHue" class="paint-strip" width="240" height="16" role="img" aria-label="色相"></canvas>
+          <canvas id="paintAlpha" class="paint-strip" width="240" height="16" role="img" aria-label="透明度"></canvas>
+          <div class="paint-color-row">
+            <span id="paintSwatch" class="paint-swatch" title="目前的顏色"></span>
+            <input id="paintHex" type="text" maxlength="9" spellcheck="false" aria-label="色碼">
+            <label class="paint-alpha-num">不透明
+              <input id="paintAlphaNum" type="number" min="0" max="100" step="1" aria-label="顏色的不透明度(百分比)">
+            </label>
+          </div>
+          <div id="paintRecentRow" class="paint-recent-row" hidden>
+            <span class="hint">用過的顏色</span>
+            <div id="paintRecent" class="paint-recent"></div>
+          </div>
+        </div>
+      </div>
+      <div class="paint-main">
+        <div id="paintStage" class="paint-stage">
+          <div id="paintView" class="paint-view">
+            <canvas id="paintBehind" class="paint-around" hidden></canvas>
+            <canvas id="paintCanvas"></canvas>
+            <canvas id="paintFront" class="paint-around" hidden></canvas>
+          </div>
+          <div id="paintCursor" class="paint-cursor" hidden></div>
+        </div>
+        <div class="paint-bar">
+          <label id="paintContextRow" class="toggle"><input id="paintContext" type="checkbox" checked> 顯示其他圖層</label>
+          <button id="paintZoomOut" class="small" type="button" title="縮小" aria-label="縮小">−</button>
+          <span id="paintZoom" class="paint-zoom">100%</span>
+          <button id="paintZoomIn" class="small" type="button" title="放大" aria-label="放大">+</button>
+          <button id="paintFit" class="small" type="button" title="顯示整張圖 (0)">符合視窗</button>
+          <button id="paintActual" class="small" type="button" title="一個圖片像素對一個螢幕像素 (1)">100%</button>
+          <span id="paintInfo" class="hint"></span>
+        </div>
+      </div>
+    </div>
+    <p class="hint paint-keys">滾輪縮放・按住空白鍵或用中鍵拖曳來平移・Alt 或右鍵取色・B 畫筆・E 橡皮擦・I 取色・[ ] 調整大小</p>
+    <div class="dialog-actions">
+      <button id="paintUndo" class="small" type="button" title="復原 (Ctrl+Z)">復原</button>
+      <button id="paintRedo" class="small" type="button" title="重做 (Ctrl+Y)">重做</button>
+      <span class="paint-spacer"></span>
+      <button id="paintCancel" class="small" type="button">取消</button>
+      <button id="paintApply" class="small primary" type="button" disabled>套用到圖層</button>
     </div>
   </dialog>
 
@@ -342,6 +417,7 @@
   <script src="js/ai/openai.js"></script>
   <script src="js/assistant.js"></script>
   <script src="js/annotate.js"></script>
+  <script src="js/paint.js"></script>
   <script src="js/phone.js"></script>
 </body>
 </html>
