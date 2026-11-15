@@ -213,3 +213,7 @@ thumb.jpg         App 桌布庫顯示的縮圖
   它會列出還沒翻譯的字串和已經沒用到的翻譯
 - `tests/providers.test.js`:三家模型來源與圖片模型的自動化測試,用罐頭回覆,不需要金鑰:`node tests/providers.test.js`
 - `docs/ASSET_GENERATION.md`:素材生成的評估與做法
+
+## 授權
+
+[GPL-3.0](LICENSE)。你可以使用、修改和散布這份程式;散布修改後的版本時,必須以同樣的授權公開原始碼。
