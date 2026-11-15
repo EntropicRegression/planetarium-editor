@@ -74,12 +74,15 @@ void main() {
   let gl = null;
   /** build() output -> { program, uniforms }. A handful at most are in use at a time. */
   const programs = new Map();
+  /** Picture element -> its texture in the current context. */
+  let textures = new WeakMap();
 
   function context() {
     if (gl && !gl.isContextLost()) return gl;
     canvas = document.createElement('canvas');
     gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true });
     programs.clear();
+    textures = new WeakMap();
     if (!gl) throw new Error('This browser has no WebGL 2, so shader layers cannot be checked or previewed here.');
     const quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
@@ -121,7 +124,8 @@ void main() {
       throw new Error(log);
     }
     const uniforms = {};
-    for (const name of ['iResolution', 'iTime', 'iTimeDelta', 'iFrame', 'iMouse', 'uOffset', 'uTouch', 'uTilt', 'uPass']) {
+    for (const name of ['iResolution', 'iTime', 'iTimeDelta', 'iFrame', 'iMouse', 'uOffset', 'uTouch', 'uTilt', 'uPass',
+      'iChannel0', 'iChannel1', 'iChannel2', 'iChannel3', 'iChannelResolution']) {
       uniforms[name] = g.getUniformLocation(program, name);
     }
     entry = { program, uniforms };
@@ -147,8 +151,11 @@ void main() {
   /**
    * Draws one frame and returns the shared canvas holding it (premultiplied alpha). `time` is in
    * seconds; tiltX / tiltY are -1..1 as on the phone. Throws if the shader does not compile.
+   * `region` ([left, top, right, bottom], 0..1 from the top-left) limits what is drawn to that
+   * box, as the app does for a layer that declares one. `channels` is up to four decoded
+   * pictures (or null) for iChannel0..3.
    */
-  function frame(source, width, height, time, tiltX, tiltY, opaque) {
+  function frame(source, width, height, time, tiltX, tiltY, opaque, region, channels) {
     const { program, uniforms } = programFor(source, opaque);
     const g = gl;
     if (canvas.width !== width || canvas.height !== height) {
@@ -166,10 +173,53 @@ void main() {
     g.uniform3f(uniforms.uTouch, 0, 0, 0);
     g.uniform2f(uniforms.uTilt, tiltX || 0, tiltY || 0);
     g.uniform1i(uniforms.uPass, 0);
+    const sizes = new Float32Array(12);
+    for (let i = 0; i < 4; i++) {
+      const picture = channels && channels[i];
+      g.activeTexture(g.TEXTURE0 + i);
+      // A channel without a picture samples as black, as on the phone.
+      g.bindTexture(g.TEXTURE_2D, picture ? textureFor(g, picture) : null);
+      g.uniform1i(uniforms[`iChannel${i}`], i);
+      if (picture) sizes.set([picture.naturalWidth || picture.width, picture.naturalHeight || picture.height, 1], i * 3);
+    }
+    g.activeTexture(g.TEXTURE0);
+    g.uniform3fv(uniforms.iChannelResolution, sizes);
+    g.disable(g.SCISSOR_TEST);
     g.clearColor(0, 0, 0, 0);
     g.clear(g.COLOR_BUFFER_BIT);
+    if (region) {
+      // GL counts rows from the bottom.
+      const left = Math.floor(region[0] * width);
+      const bottom = Math.floor((1 - region[3]) * height);
+      g.enable(g.SCISSOR_TEST);
+      g.scissor(left, bottom, Math.ceil(region[2] * width) - left, Math.ceil((1 - region[1]) * height) - bottom);
+    }
     g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+    g.disable(g.SCISSOR_TEST);
     return canvas;
+  }
+
+  /**
+   * The picture as the phone gives it to a shader: v = 0 is its bottom row, colours premultiplied
+   * by alpha, tiled, with mipmaps.
+   */
+  function textureFor(g, picture) {
+    let texture = textures.get(picture);
+    if (texture) return texture;
+    texture = g.createTexture();
+    g.bindTexture(g.TEXTURE_2D, texture);
+    g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, true);
+    g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, picture);
+    g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, false);
+    g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.REPEAT);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.REPEAT);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR);
+    g.generateMipmap(g.TEXTURE_2D);
+    textures.set(picture, texture);
+    return texture;
   }
 
   /** Whether the shader moves by itself (the app redraws such a layer up to 30 times a second). */

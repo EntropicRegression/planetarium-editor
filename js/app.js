@@ -111,6 +111,18 @@
     return entry && entry.source && entry.source.type === 'shader' ? entry.source : null;
   }
 
+  /** Data URL of a shader texture -> its decoded picture. Filled by loadChannels. */
+  const channelPictures = new Map();
+  /** Longest side of a shader texture, in pixels: bigger ones are scaled down when attached. */
+  const CHANNEL_MAX_SIDE = 2048;
+
+  /** Decodes a shader's textures, so that its frames can be drawn. Call before drawing it. */
+  async function loadChannels(shader) {
+    for (const src of (shader && shader.channels) || []) {
+      if (src && !channelPictures.has(src)) channelPictures.set(src, await loadImage(src));
+    }
+  }
+
   function animatedShader(layer) {
     const shader = shaderOf(layer);
     return !!shader && window.WallShader.animated(shader.glsl);
@@ -121,7 +133,8 @@
     const scale = clamp(Number(shader.scale) || 1, 0.25, 1);
     const w = Math.max(2, Math.round(W * scale));
     const h = Math.max(2, Math.round(H * scale));
-    return window.WallShader.frame(shader.glsl, w, h, time, tiltX, tiltY, shader.blend === 'add');
+    const channels = shader.channels && shader.channels.map((src) => (src && channelPictures.get(src)) || null);
+    return window.WallShader.frame(shader.glsl, w, h, time, tiltX, tiltY, shader.blend === 'add', shader.region, channels);
   }
 
   /** Zoom and slide the app gives a layer when the phone tilts: none for a shader layer. */
@@ -1649,6 +1662,20 @@
         const spec = { type: 'shader', src: name, depth: round2(layer.depth) };
         if (shader.blend === 'add') spec.blend = 'add';
         if (shader.scale < 1) spec.scale = shader.scale;
+        if (shader.region) spec.region = shader.region;
+        if (shader.channels) {
+          spec.channels = [];
+          for (let k = 0; k < shader.channels.length; k++) {
+            const src = shader.channels[k];
+            if (!src) {
+              spec.channels.push(null);
+              continue;
+            }
+            const file = `layer${i}_ch${k}.${/^data:image\/jpeg/.test(src) ? 'jpg' : 'png'}`;
+            files.push({ name: file, data: await blobBytes(await (await fetch(src)).blob()) });
+            spec.channels.push(file);
+          }
+        }
         layers.push(spec);
         continue;
       }
@@ -1847,6 +1874,7 @@
         idMap[oldId] = await registerImage(media.src);
         // Artwork drawn by the assistant keeps its source, so it can still be revised.
         if (media.source) images.get(idMap[oldId]).source = media.source;
+        if (media.source && media.source.type === 'shader') await loadChannels(media.source);
       }
     }
     const data = project.state;
@@ -1901,8 +1929,20 @@
           continue;
         }
         try {
-          if (Array.isArray(spec.channels) && spec.channels.some(Boolean)) throw new Error('channels');
-          const shader = shaderSource({ glsl: source, blend: spec.blend === 'add' ? 'add' : 'normal', render_scale: spec.scale });
+          // Pictures on the channels come along; a layer that reads its own last frame cannot be shown here.
+          const channelData = [];
+          for (const item of Array.isArray(spec.channels) ? spec.channels.slice(0, 4) : []) {
+            if (!item) {
+              channelData.push(null);
+              continue;
+            }
+            const bytes = byName.get(String(item));
+            if (item === 'self' || !bytes) throw new Error('channels');
+            const type = IMAGE_TYPES[String(item).split('.').pop().toLowerCase()] || 'image/png';
+            channelData.push(await readAsDataUrl(new Blob([bytes], { type })));
+          }
+          const shader = shaderSource({ glsl: source, blend: spec.blend === 'add' ? 'add' : 'normal', render_scale: spec.scale, region: regionOf(spec.region), channelData });
+          await loadChannels(shader);
           layers.push({ ...base, imageId: await registerDrawing(shaderStill(shader), shader), name: t`動態 ${layers.length + 1}` });
         } catch (error) {
           notes.push(t`略過 shader 圖層「${spec.src}」(編輯器無法顯示這個 shader)`);
@@ -2378,7 +2418,7 @@
       name: layer.name,
       depth: layer.depth,
       artwork: made,
-      ...(made === 'shader' ? { blend: entry.source.blend, render_scale: entry.source.scale, animated: window.WallShader.animated(entry.source.glsl) } : {}),
+      ...(made === 'shader' ? { blend: entry.source.blend, render_scale: entry.source.scale, region: entry.source.region, channels: describeChannels(entry.source), animated: window.WallShader.animated(entry.source.glsl) } : {}),
       x: round(layer.x, 3),
       y: round(layer.y, 3),
       scale: round(layer.scale, 3),
@@ -2406,6 +2446,16 @@
   // ---------------------------------------------------------------- shader layers
 
   /** Checks what a tool call asked for and returns the shader's source record. Throws what the model should read. */
+  /**
+   * The part of the canvas a shader layer paints, [left, top, right, bottom] in 0..1 from the
+   * top-left, or null if the value is not such a box.
+   */
+  function regionOf(value) {
+    if (!Array.isArray(value) || value.length !== 4) return null;
+    const box = value.map((v) => round(clamp(Number(v), 0, 1), 3));
+    return box.every(Number.isFinite) && box[2] > box[0] && box[3] > box[1] ? box : null;
+  }
+
   function shaderSource(p, previous) {
     const glsl = String(p.glsl === undefined ? (previous ? previous.glsl : '') : p.glsl).replace(/\r\n/g, '\n');
     if (!glsl.trim()) throw new Error('"glsl" is missing: pass the fragment shader source.');
@@ -2414,12 +2464,78 @@
     if (blend !== 'normal' && blend !== 'add') throw new Error('"blend" must be "normal" or "add".');
     const asked = p.render_scale === undefined || p.render_scale === null ? (previous ? previous.scale : 1) : Number(p.render_scale);
     const scale = round2(clamp(Number.isFinite(asked) ? asked : 1, 0.25, 1));
-    if (/\biChannel[0-3]\b/.test(window.WallShader.codeOf(glsl))) {
-      throw new Error('Shader layers made here have no textures: do not use iChannel0..3. Compute everything from fragCoord, iResolution, iTime and uTilt.');
+    // Omitted keeps the region it had; null (or the whole canvas) removes it.
+    let region = p.region === undefined ? (previous && previous.region) || null : null;
+    if (p.region) {
+      region = regionOf(p.region);
+      if (!region) throw new Error('"region" must be [left, top, right, bottom] as fractions of the canvas from its top-left corner, each 0 to 1, with right > left and bottom > top.');
+      if (region[0] === 0 && region[1] === 0 && region[2] === 1 && region[3] === 1) region = null;
+    }
+    // `channelData` is what the caller resolved "channels" to: data URLs or null, by channel number.
+    let channels = p.channelData === undefined ? (previous && previous.channels) || null : p.channelData;
+    if (channels && !channels.some(Boolean)) channels = null;
+    const code = window.WallShader.codeOf(glsl);
+    for (let i = 0; i < 4; i++) {
+      if (new RegExp(`\\biChannel${i}\\b`).test(code) && !(channels && channels[i])) {
+        throw new Error(`The shader reads iChannel${i}, but this layer has no picture there. Pass "channels" with a picture at position ${i} (for example ["ref:1"] puts ref:1 on iChannel0), or do not use iChannel${i}.`);
+      }
+    }
+    if (/\biChannelResolution\b/.test(code) && !channels) {
+      throw new Error('The shader reads iChannelResolution, but this layer has no pictures. Pass "channels".');
     }
     const log = window.WallShader.check(glsl);
     if (log) throw new Error(`The shader did not compile. Fix it and call the tool again. Compiler output (line numbers are those of your source):\n${log}`);
-    return { type: 'shader', glsl, blend, scale };
+    return { type: 'shader', glsl, blend, scale, ...(region ? { region } : {}), ...(channels ? { channels } : {}) };
+  }
+
+  /**
+   * Turns a tool's "channels" (up to four of "ref:N", "layer:ID" or null) into the pictures
+   * themselves, as data URLs by channel number. undefined stays undefined: keep what it had.
+   */
+  async function resolveChannels(list) {
+    if (list === undefined) return undefined;
+    if (list === null) return [];
+    if (!Array.isArray(list) || list.length > 4) throw new Error('"channels" must be a list of at most four entries, one for each of iChannel0..3: "ref:N", "layer:ID" or null.');
+    const out = [];
+    for (const item of list) {
+      if (item === null || item === undefined || item === '') {
+        out.push(null);
+        continue;
+      }
+      const text = String(item).trim();
+      let picture;
+      const layerMatch = /^layer:(\d+)$/.exec(text);
+      if (layerMatch) {
+        const layer = layerById(layerMatch[1]);
+        const entry = images.get(layer.imageId);
+        if (shaderOf(layer) || isVideo(layer) || !entry) throw new Error(`Layer ${layer.id} is a shader or video layer; only a picture layer can be used as a texture.`);
+        picture = entry.el;
+      } else {
+        picture = await loadImage(agent.reference(text).src);
+      }
+      // Its own pixels, uncropped and unplaced, at a size a phone handles comfortably.
+      const pw = picture.naturalWidth || picture.width;
+      const ph = picture.naturalHeight || picture.height;
+      const k = Math.min(1, CHANNEL_MAX_SIDE / Math.max(pw, ph));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(pw * k));
+      canvas.height = Math.max(1, Math.round(ph * k));
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(picture, 0, 0, canvas.width, canvas.height);
+      const opaque = isOpaque(ctx, canvas.width, canvas.height);
+      out.push(canvas.toDataURL(opaque ? 'image/jpeg' : 'image/png', 0.92));
+    }
+    return out;
+  }
+
+  /** What the assistant is told about a shader's textures: their sizes, never the pictures. */
+  function describeChannels(shader) {
+    if (!shader.channels) return undefined;
+    return shader.channels.map((src) => {
+      const picture = src && channelPictures.get(src);
+      return picture ? `${picture.naturalWidth}x${picture.naturalHeight} picture` : null;
+    });
   }
 
   /** A still of the shader three seconds in, for the layer list and as the layer's picture. */
@@ -2434,7 +2550,7 @@
 
   /** What the assistant is told about a shader layer it just wrote. */
   function shaderReport(shader, still) {
-    const report = { blend: shader.blend, render_scale: shader.scale, animated: window.WallShader.animated(shader.glsl) };
+    const report = { blend: shader.blend, render_scale: shader.scale, region: shader.region, channels: describeChannels(shader), animated: window.WallShader.animated(shader.glsl) };
     const notes = [];
     if (shader.blend === 'add') {
       // Alpha means nothing for an added layer: report how much of the screen it lights up.
@@ -2685,7 +2801,8 @@
 
     /** Adds a layer drawn by a fragment shader: full screen, optionally moving. */
     async addShaderLayer(p) {
-      const shader = shaderSource(p);
+      const shader = shaderSource({ ...p, channelData: await resolveChannels(p.channels) });
+      await loadChannels(shader);
       const still = shaderStill(shader);
       const layer = drawnLayer(await registerDrawing(still, shader), p.name, p.depth);
       return { layer_id: layer.id, depth: layer.depth, ...shaderReport(shader, still) };
@@ -2711,7 +2828,8 @@
       if (current || p.glsl !== undefined) {
         if (!current) throw new Error('This layer is not a shader layer: pass "svg" to redraw it, or add a shader layer with add_shader_layer.');
         if (p.svg !== undefined) throw new Error('This is a shader layer: pass "glsl", not "svg".');
-        const shader = shaderSource(p, current);
+        const shader = shaderSource({ ...p, channelData: await resolveChannels(p.channels) }, current);
+        await loadChannels(shader);
         const still = shaderStill(shader);
         layer.imageId = await registerDrawing(still, shader);
         refresh();
@@ -2736,6 +2854,10 @@
       }
       if (entry.source.type === 'painted') {
         throw new Error('This layer was painted on by hand in the editor, so it is a plain picture now and has no editable source. Look at it with view_canvas; draw it again with update_layer_art only if the person asks for that, since it would discard their painting.');
+      }
+      // The textures are pictures; the model gets their sizes, not megabytes of base64.
+      if (entry.source.type === 'shader' && entry.source.channels) {
+        return { ...entry.source, channels: describeChannels(entry.source), note: 'The pictures on the channels are kept as long as update_layer_art is called without "channels".' };
       }
       return entry.source;
     },
