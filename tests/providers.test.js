@@ -55,7 +55,9 @@ const sandbox = {
 sandbox.window = sandbox;
 vm.createContext(sandbox);
 sandbox.navigator = { language: 'zh-TW' };
-for (const file of ['js/i18n.js', 'js/ai/core.js', 'js/ai/gemini.js', 'js/ai/openai.js']) {
+// What the bundled Anthropic SDK needs from a browser.
+Object.assign(sandbox, { Headers, Request, ReadableStream, TextEncoder, FormData, Blob, File, URLSearchParams, AbortSignal, Event, EventTarget, crypto: globalThis.crypto });
+for (const file of ['js/i18n.js', 'js/ai/core.js', 'js/ai/gemini.js', 'js/ai/openai.js', 'js/vendor/anthropic-sdk.js', 'js/ai/claude.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), sandbox, { filename: file });
 }
 const AI = sandbox.WallAI;
@@ -284,6 +286,155 @@ test('chatgpt: sign-in is unavailable without the helper', async () => {
   const session = AI.providers.chatgpt.createSession({ model: 'gpt-6.1-sol', system, tools });
   session.addUser([{ type: 'text', text: 'hi' }]);
   await assert.rejects(session.run(watch().callbacks), (e) => e.kind === 'auth');
+});
+
+// ---------------------------------------------------------------- Claude
+// The real SDK (js/vendor/anthropic-sdk.js) runs against canned HTTP replies; the key is a dummy.
+
+const FAKE_KEY = 'sk-ant-test-not-a-real-key';
+const claudeSession = (model) => AI.providers.claude.createSession({
+  credential: FAKE_KEY,
+  model,
+  system,
+  tools,
+  clientFactory: () => new sandbox.AnthropicSDK.default({ apiKey: FAKE_KEY, dangerouslyAllowBrowser: true, maxRetries: 0, fetch: sandbox.fetch }),
+});
+const anthropicEvents = (content, stopReason) => {
+  const events = [{ event: 'message_start', data: { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'm', content: [], stop_reason: null, usage: { input_tokens: 10, output_tokens: 0 } } } }];
+  content.forEach((block, index) => {
+    if (block.type === 'text') {
+      events.push({ event: 'content_block_start', data: { type: 'content_block_start', index, content_block: { type: 'text', text: '' } } });
+      events.push({ event: 'content_block_delta', data: { type: 'content_block_delta', index, delta: { type: 'text_delta', text: block.text } } });
+    } else {
+      events.push({ event: 'content_block_start', data: { type: 'content_block_start', index, content_block: { type: 'tool_use', id: block.id, name: block.name, input: {} } } });
+      events.push({ event: 'content_block_delta', data: { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } } });
+    }
+    events.push({ event: 'content_block_stop', data: { type: 'content_block_stop', index } });
+  });
+  events.push({ event: 'message_delta', data: { type: 'message_delta', delta: { stop_reason: stopReason }, usage: { output_tokens: 5 } } });
+  events.push({ event: 'message_stop', data: { type: 'message_stop' } });
+  return sse(events);
+};
+const apiError = (status, type, message) => json(status, { type: 'error', error: { type, message } });
+const header = (init, name) => new Headers(init.headers).get(name);
+
+test('claude: request shape, browser access and a tool call', async () => {
+  requests.length = 0;
+  replies = [anthropicEvents([{ type: 'text', text: '好' }, { type: 'tool_use', id: 't1', name: 'get_scene', input: {} }], 'tool_use')];
+  const session = claudeSession('claude-opus-5-5');
+  session.addUser(userParts);
+  const w = watch();
+  const reply = await session.run(w.callbacks);
+  assert.strictEqual(reply.stop, 'tools');
+  same(reply.toolCalls, [{ id: 't1', name: 'get_scene', input: {} }]);
+  assert.strictEqual(w.seen.text, '好');
+  const r = requests[0];
+  assert.match(r.url, /^https:\/\/api\.anthropic\.com\/v1\/messages/);
+  // The SDK chooses the header (x-api-key, or Authorization: Bearer in recent versions).
+  assert(header(r.init, 'x-api-key') === FAKE_KEY || header(r.init, 'authorization') === `Bearer ${FAKE_KEY}`, 'the key goes in an auth header');
+  assert.strictEqual(header(r.init, 'anthropic-dangerous-direct-browser-access'), 'true');
+  assert.match(header(r.init, 'anthropic-beta') || '', /server-side-fallback-2026-07-01/);
+  assert.strictEqual(r.body.model, 'claude-opus-5-5');
+  same(r.body.thinking, { type: 'adaptive' });
+  assert.strictEqual(r.body.fallbacks, 'default');
+  assert.strictEqual(r.body.stream, true);
+  assert(!JSON.stringify(r.body).includes(FAKE_KEY), 'the key is never in the request body');
+});
+
+test('claude: a typed model name is sent as it is, without extras meant for listed models', async () => {
+  requests.length = 0;
+  replies = [anthropicEvents([{ type: 'text', text: 'OK' }], 'end_turn')];
+  const session = claudeSession('claude-sonnet-4-6');
+  session.addUser([{ type: 'text', text: 'hi' }]);
+  const reply = await session.run(watch().callbacks);
+  assert.strictEqual(reply.stop, 'end');
+  assert.strictEqual(requests[0].body.model, 'claude-sonnet-4-6');
+  assert.strictEqual(requests[0].body.fallbacks, undefined);
+});
+
+test('claude: errors are classified for the interface', async () => {
+  const cases = [
+    [apiError(401, 'authentication_error', 'invalid x-api-key'), 'auth'],
+    [apiError(403, 'permission_error', 'not allowed'), 'permission'],
+    [apiError(404, 'not_found_error', 'model: claude-nope'), 'model'],
+    [apiError(429, 'rate_limit_error', 'slow down'), 'rate'],
+    [apiError(400, 'invalid_request_error', 'Your credit balance is too low to access the Anthropic API.'), 'quota'],
+    [apiError(529, 'overloaded_error', 'Overloaded'), 'overloaded'],
+    [apiError(500, 'api_error', 'Internal server error'), 'server'],
+    [() => { throw new TypeError('Failed to fetch'); }, 'network'],
+  ];
+  for (const [response, kind] of cases) {
+    requests.length = 0;
+    replies = [response];
+    const session = claudeSession('claude-opus-5-5');
+    session.addUser([{ type: 'text', text: 'hi' }]);
+    await assert.rejects(session.run(watch().callbacks), (error) => {
+      assert.strictEqual(error.name, 'AiError');
+      assert.strictEqual(error.kind, kind, `expected ${kind}, got ${error.kind}: ${error.message}`);
+      assert(!String(error.message).includes(FAKE_KEY), 'the key is never in an error message');
+      return true;
+    });
+    assert.strictEqual(requests.length, 1, `${kind}: not retried with a changed request`);
+  }
+});
+
+test('claude: other 400s are retried once with only what every model accepts', async () => {
+  requests.length = 0;
+  replies = [apiError(400, 'invalid_request_error', 'thinking: adaptive is not supported'), anthropicEvents([{ type: 'text', text: 'OK' }], 'end_turn')];
+  const session = claudeSession('claude-opus-5-5');
+  session.addUser([{ type: 'text', text: 'hi' }]);
+  const reply = await session.run(watch().callbacks);
+  assert.strictEqual(reply.stop, 'end');
+  assert.strictEqual(requests.length, 2);
+  for (const key of ['thinking', 'output_config', 'fallbacks', 'cache_control']) assert.strictEqual(requests[1].body[key], undefined, key);
+});
+
+test('claude: a reply cut off at max_tokens runs no tool and is not kept', async () => {
+  requests.length = 0;
+  replies = [anthropicEvents([{ type: 'tool_use', id: 't9', name: 'add_svg_layer', input: { name: 'a', depth: 1, svg: '<svg' } }], 'max_tokens'),
+    anthropicEvents([{ type: 'text', text: 'again' }], 'end_turn')];
+  const session = claudeSession('claude-opus-5-5');
+  session.addUser([{ type: 'text', text: 'draw' }]);
+  const reply = await session.run(watch().callbacks);
+  assert.strictEqual(reply.stop, 'max_tokens');
+  same(reply.toolCalls, []);
+  session.addUser([{ type: 'text', text: 'smaller' }]);
+  await session.run(watch().callbacks);
+  assert(!requests[1].body.messages.some((m) => m.role === 'assistant'), 'the cut-off reply was not sent back');
+});
+
+// ---------------------------------------------------------------- shader cost gate
+// js/shader.js + js/vendor/planetarium-player.js, the same rules as the desktop player 0.3.0.
+
+const gateBox = { console, Blob };
+gateBox.window = gateBox;
+vm.createContext(gateBox);
+for (const file of ['js/vendor/planetarium-player.js', 'js/shader.js']) {
+  vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), gateBox, { filename: file });
+}
+const mainWith = (body) => `void mainImage(out vec4 c, in vec2 p) { float a = 0.0; ${body} c = vec4(a); }`;
+
+test('shader cost gate: the desktop player rules decide what the assistant may apply', () => {
+  const gate = gateBox.WallShader.costGate;
+  assert.throws(() => gate(mainWith('while (a < 1.0) { a += 0.1; }'), 1), /refused/);
+  assert.throws(() => gate(mainWith('int i = 0; do { i++; } while (i < 3);'), 1), /refused/);
+  assert.throws(() => gate(mainWith('for (int i = 0; i < 1000; i++) { for (int j = 0; j < 1000; j++) { a += 1.0; } }'), 1), /turn this layer off/);
+  same(gate(mainWith('for (int i = 0; i < 24; i++) { a += 0.01; }'), 1), { scale: 1, notes: [] });
+  const over = gate(mainWith('for (int i = 0; i < 64; i++) { for (int j = 0; j < 64; j++) { a += 0.001; } }'), 1);
+  assert.strictEqual(over.scale, 0.5, '4096 iterations: four times the budget, half the resolution');
+  assert.match(over.notes[0], /lowered to 0.5/);
+  const already = gate(mainWith('for (int i = 0; i < 4096; i++) { a += 0.001; }'), 0.25);
+  assert.strictEqual(already.scale, 0.25, 'a lower scale the assistant asked for is kept');
+  const dynamic = gate(mainWith('int n = int(iTime); for (int i = 0; i < n; i++) { a += 0.01; }'), 1);
+  assert.strictEqual(dynamic.scale, 1);
+  assert.match(dynamic.notes[0], /constant bound/);
+});
+
+test('shader cost gate: the bundled player is the desktop player of this repository', () => {
+  const original = path.join(root, '..', 'desktop-player', 'player.js');
+  if (!fs.existsSync(original)) return; // the editor on its own
+  assert.strictEqual(fs.readFileSync(path.join(root, 'js/vendor/planetarium-player.js'), 'utf8'), fs.readFileSync(original, 'utf8'),
+    'js/vendor/planetarium-player.js differs from desktop-player/player.js: copy it again');
 });
 
 // ---------------------------------------------------------------- image generators

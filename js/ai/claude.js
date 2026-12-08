@@ -57,7 +57,13 @@
         thinking: { type: 'adaptive' },
         output_config: { effort: 'high' },
       };
-      if (plain) return p;
+      if (plain) {
+        // After a 400: only what every model accepts. A model typed in by hand may be an older
+        // one that takes neither adaptive thinking nor effort.
+        delete p.thinking;
+        delete p.output_config;
+        return p;
+      }
       // The instructions and tools never change, so they are cached; each turn then pays full
       // price only for what was added since the last one.
       p.cache_control = { type: 'ephemeral' };
@@ -74,9 +80,16 @@
       if (error instanceof Anthropic.APIUserAbortError) return new AiError('aborted', 'stopped');
       if (error instanceof Anthropic.AuthenticationError) return new AiError('auth', error.message, 401);
       if (error instanceof Anthropic.PermissionDeniedError) return new AiError('permission', error.message, 403);
+      if (error instanceof Anthropic.NotFoundError) return new AiError('model', error.message, 404);
       if (error instanceof Anthropic.RateLimitError) return new AiError('rate', error.message, 429);
-      if (error instanceof Anthropic.BadRequestError) return new AiError('request', error.message, 400);
+      if (error instanceof Anthropic.BadRequestError) {
+        // Billing problems come back as 400 invalid_request_error; they are not fixed by retrying.
+        if (/credit balance|usage limit|spend limit|billing/i.test(error.message || '')) return new AiError('quota', error.message, 400);
+        return new AiError('request', error.message, 400);
+      }
       if (error instanceof Anthropic.APIConnectionError) return new AiError('network', error.message);
+      if (error instanceof Anthropic.APIError && error.status === 529) return new AiError('overloaded', error.message, 529);
+      if (error instanceof Anthropic.InternalServerError) return new AiError('server', error.message, error.status);
       if (error instanceof Anthropic.APIError) return new AiError('other', error.message, error.status);
       return null;
     }

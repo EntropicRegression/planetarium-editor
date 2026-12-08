@@ -41,8 +41,10 @@
 
   const settings = {
     provider: 'claude',
-    /** provider id -> chosen model id */
+    /** provider id -> chosen model id, or CUSTOM_MODEL to use customModels[provider id] */
     models: {},
+    /** provider id -> a model name the person typed (see CUSTOM_MODEL) */
+    customModels: {},
     /** credential name -> key (see `credentialOf`) */
     keys: {},
     remember: false,
@@ -58,6 +60,7 @@
       // Storage can be unavailable (private windows): settings then last for this page only.
     }
     if (!AI.providers[settings.provider]) settings.provider = 'claude';
+    if (!settings.customModels || typeof settings.customModels !== 'object') settings.customModels = {};
     if (settings.imageGenerator !== 'none' && !AI.imageGenerators[settings.imageGenerator]) settings.imageGenerator = 'none';
   }
 
@@ -75,9 +78,34 @@
     return AI.providers[settings.provider];
   }
 
+  /** The model list entry that lets the person type any model name (a new or older model). */
+  const CUSTOM_MODEL = '__custom';
+  /** What a model name may look like: no spaces, nothing that could leave the request's JSON field. */
+  const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:@\/-]{0,99}$/;
+
+  /** The typed model name for a provider, or '' when there is none or it is not a valid name. */
+  function customModelOf(p) {
+    const name = String(settings.customModels[p.id] || '').trim();
+    return MODEL_NAME.test(name) ? name : '';
+  }
+
+  function customModelChosen(p) {
+    return settings.models[p.id] === CUSTOM_MODEL;
+  }
+
   function modelOf(p) {
     const chosen = settings.models[p.id];
+    if (chosen === CUSTOM_MODEL) return customModelOf(p) || p.models[0][0];
     return p.models.some(([id]) => id === chosen) ? chosen : p.models[0][0];
+  }
+
+  /** The provider's models plus the "type a name" entry, for the model menu. */
+  function modelChoices(p) {
+    return p.models.concat([[CUSTOM_MODEL, t`自訂模型名稱…`]]);
+  }
+
+  function fillModelSelect(p) {
+    fillSelect($('aiModel'), modelChoices(p), customModelChosen(p) ? CUSTOM_MODEL : modelOf(p));
   }
 
   function generator() {
@@ -212,6 +240,11 @@
     auth: t`金鑰或登入無效,請到「設定」確認。`,
     permission: t`這個帳號沒有權限使用所選的模型。`,
     rate: t`已達到速率或用量限制,請稍等一下再試。`,
+    quota: t`帳戶額度不足或已達到用量上限,請到服務商的帳單頁面確認後再試。`,
+    model: t`找不到這個模型,或這個帳號不能使用它。請到「設定」確認模型名稱。`,
+    overloaded: t`服務暫時過載,請稍後再試。`,
+    server: t`服務端發生錯誤,請稍後再試。`,
+    request: t`服務拒絕了這個請求。`,
     network: t`連不上服務,請檢查網路連線。`,
   };
 
@@ -227,6 +260,11 @@
       if (p.credential.kind === 'key' && !keyFor(p)) {
         openSettings();
         toastSettings(t`請先填入${p.credential.label}。`);
+        return;
+      }
+      if (customModelChosen(p) && !customModelOf(p)) {
+        openSettings();
+        toastSettings(t`請先填入有效的自訂模型名稱。`);
         return;
       }
     }
@@ -435,10 +473,11 @@
 
   function renderHeader() {
     const p = provider();
-    const model = p.models.find(([id]) => id === modelOf(p));
+    const known = p.models.find(([id]) => id === modelOf(p));
+    const model = known || [modelOf(p), modelOf(p)];
     const g = generator();
-    $('assistantModelChip').textContent = model ? model[1].split('(')[0] : p.label;
-    $('assistantModelChip').title = t`對話模型:${p.label} / ${model ? model[1] : ''}\n素材生成:${g ? g.label : t`不使用`}\n按一下開啟設定`;
+    $('assistantModelChip').textContent = model[1].split('(')[0];
+    $('assistantModelChip').title = t`對話模型:${p.label} / ${model[1]}\n素材生成:${g ? g.label : t`不使用`}\n按一下開啟設定`;
   }
 
   function setRunning(on) {
@@ -825,12 +864,20 @@
     $('aiSignInBtn').hidden = status.signedIn;
     $('aiSignOutBtn').hidden = !status.signedIn;
     // Signing in replaces the built-in model list with the ones this account may use.
-    fillSelect($('aiModel'), p.models, modelOf(p));
+    fillModelSelect(p);
     renderHeader();
   }
 
   function syncSettingsDialog() {
     const p = provider();
+    const custom = customModelChosen(p);
+    $('aiCustomModelRow').hidden = !custom;
+    if (custom && document.activeElement !== $('aiCustomModel')) $('aiCustomModel').value = settings.customModels[p.id] || '';
+    const typed = String(settings.customModels[p.id] || '').trim();
+    $('aiCustomModelHelp').textContent = !custom ? ''
+      : !typed ? t`輸入服務商文件上的模型名稱,例如 claude-opus-5-5。`
+        : customModelOf(p) ? t`會使用「${typed}」。名稱打錯時,送出後會顯示找不到模型。`
+          : t`模型名稱只能有英文字母、數字和 . _ - : / @,不能有空白。`;
     $('aiProviderHelp').textContent = p.credential.kind === 'key'
       ? (keyFor(p) ? '' : t`需要填入下方的「${p.credential.label}」。`)
       : p.credential.help;
@@ -877,7 +924,7 @@
 
   function openSettings() {
     fillSelect($('aiProvider'), Object.values(AI.providers).map((p) => [p.id, p.label]), settings.provider);
-    fillSelect($('aiModel'), provider().models, modelOf(provider()));
+    fillModelSelect(provider());
     fillSelect($('aiImageGenerator'), [['none', t`不使用`]].concat(Object.values(AI.imageGenerators).map((g) => [g.id, g.label])), settings.imageGenerator);
     if (generator()) fillSelect($('aiImageModel'), generator().models, imageModelOf(generator()));
     $('aiRemember').checked = settings.remember;
@@ -897,12 +944,17 @@
   function buildSettings() {
     $('aiProvider').addEventListener('change', () => {
       settings.provider = $('aiProvider').value;
-      fillSelect($('aiModel'), provider().models, modelOf(provider()));
+      fillModelSelect(provider());
       syncSettingsDialog();
       renderSignIn();
     });
     $('aiModel').addEventListener('change', () => {
       settings.models[settings.provider] = $('aiModel').value;
+      syncSettingsDialog();
+      if (customModelChosen(provider())) $('aiCustomModel').focus();
+    });
+    $('aiCustomModel').addEventListener('input', () => {
+      settings.customModels[settings.provider] = $('aiCustomModel').value.trim();
       syncSettingsDialog();
     });
     $('aiImageGenerator').addEventListener('change', () => {

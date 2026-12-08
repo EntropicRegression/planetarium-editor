@@ -1941,11 +1941,14 @@
             const type = IMAGE_TYPES[String(item).split('.').pop().toLowerCase()] || 'image/png';
             channelData.push(await readAsDataUrl(new Blob([bytes], { type })));
           }
-          const shader = shaderSource({ glsl: source, blend: spec.blend === 'add' ? 'add' : 'normal', render_scale: spec.scale, region: regionOf(spec.region), channelData });
+          const asked = spec.scale === undefined || spec.scale === null || !Number.isFinite(Number(spec.scale)) ? 1 : round2(clamp(Number(spec.scale), 0.25, 1));
+          const shader = shaderSource({ glsl: source, blend: spec.blend === 'add' ? 'add' : 'normal', render_scale: spec.scale, region: regionOf(spec.region), channelData }, undefined, true);
+          if (shader.scale < asked - 0.001) notes.push(t`shader 圖層「${spec.src}」的迴圈超過桌面播放器的預算,解析度從 ${asked} 降為 ${shader.scale}`);
           await loadChannels(shader);
           layers.push({ ...base, imageId: await registerDrawing(shaderStill(shader), shader), name: t`動態 ${layers.length + 1}` });
         } catch (error) {
-          notes.push(t`略過 shader 圖層「${spec.src}」(編輯器無法顯示這個 shader)`);
+          if (error && error.costRefused) notes.push(t`略過 shader 圖層「${spec.src}」(桌面播放器的成本檢查不接受:有 while / do 迴圈,或迴圈次數遠超過預算)`);
+          else notes.push(t`略過 shader 圖層「${spec.src}」(編輯器無法顯示這個 shader)`);
         }
         continue;
       }
@@ -2456,7 +2459,12 @@
     return box.every(Number.isFinite) && box[2] > box[0] && box[3] > box[1] ? box : null;
   }
 
-  function shaderSource(p, previous) {
+  /**
+   * `checkCost`: the shader comes from outside the editor (written by the assistant, or in an
+   * imported pack), so it must pass the desktop player's cost check (WallShader.costGate) first;
+   * its render scale may come down.
+   */
+  function shaderSource(p, previous, checkCost) {
     const glsl = String(p.glsl === undefined ? (previous ? previous.glsl : '') : p.glsl).replace(/\r\n/g, '\n');
     if (!glsl.trim()) throw new Error('"glsl" is missing: pass the fragment shader source.');
     if (glsl.length > 60000) throw new Error('The shader is too long. Keep it under 60 KB.');
@@ -2483,9 +2491,19 @@
     if (/\biChannelResolution\b/.test(code) && !channels) {
       throw new Error('The shader reads iChannelResolution, but this layer has no pictures. Pass "channels".');
     }
+    let finalScale = scale;
+    let costNotes = [];
+    if (checkCost) {
+      const gate = window.WallShader.costGate(glsl, scale);
+      finalScale = gate.scale;
+      costNotes = gate.notes;
+    }
     const log = window.WallShader.check(glsl);
     if (log) throw new Error(`The shader did not compile. Fix it and call the tool again. Compiler output (line numbers are those of your source):\n${log}`);
-    return { type: 'shader', glsl, blend, scale, ...(region ? { region } : {}), ...(channels ? { channels } : {}) };
+    const shader = { type: 'shader', glsl, blend, scale: finalScale, ...(region ? { region } : {}), ...(channels ? { channels } : {}) };
+    // Not part of the layer's source: only what the assistant is told about this change.
+    if (costNotes.length) Object.defineProperty(shader, 'costNotes', { value: costNotes, enumerable: false });
+    return shader;
   }
 
   /**
@@ -2581,6 +2599,7 @@
       if (!report.coverage.painted) notes.push('At 3 seconds this layer paints nothing. Check it with view_canvas at a few times.');
     }
     if (!report.animated) notes.push('This shader never reads iTime, so it does not move.');
+    if (shader.costNotes) notes.push(...shader.costNotes);
     if (notes.length) report.notes = notes;
     return report;
   }
@@ -2801,7 +2820,7 @@
 
     /** Adds a layer drawn by a fragment shader: full screen, optionally moving. */
     async addShaderLayer(p) {
-      const shader = shaderSource({ ...p, channelData: await resolveChannels(p.channels) });
+      const shader = shaderSource({ ...p, channelData: await resolveChannels(p.channels) }, undefined, true);
       await loadChannels(shader);
       const still = shaderStill(shader);
       const layer = drawnLayer(await registerDrawing(still, shader), p.name, p.depth);
@@ -2828,7 +2847,7 @@
       if (current || p.glsl !== undefined) {
         if (!current) throw new Error('This layer is not a shader layer: pass "svg" to redraw it, or add a shader layer with add_shader_layer.');
         if (p.svg !== undefined) throw new Error('This is a shader layer: pass "glsl", not "svg".');
-        const shader = shaderSource({ ...p, channelData: await resolveChannels(p.channels) }, current);
+        const shader = shaderSource({ ...p, channelData: await resolveChannels(p.channels) }, current, true);
         await loadChannels(shader);
         const still = shaderStill(shader);
         layer.imageId = await registerDrawing(still, shader);

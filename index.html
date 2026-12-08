@@ -2,6 +2,10 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
+  <!-- Where the page may load from and send to. Keys go only to the three model services below,
+       so a script injected into the page could not send them anywhere else. Keep in step with
+       js/ai/*.js when a service is added. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob: https://api.anthropic.com https://generativelanguage.googleapis.com https://api.openai.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>空間桌布編輯器</title>
   <link rel="stylesheet" href="style.css">
@@ -314,6 +318,10 @@
           <select id="aiModel"></select>
         </label>
       </div>
+      <label id="aiCustomModelRow" class="field" hidden>自訂模型名稱
+        <input id="aiCustomModel" type="text" spellcheck="false" autocomplete="off" placeholder="claude-opus-5-5">
+      </label>
+      <p id="aiCustomModelHelp" class="hint"></p>
       <p id="aiProviderHelp" class="hint"></p>
       <div class="test-row">
         <button id="aiTest" class="small" type="button" title="用目前選的來源、模型和金鑰送出一個很小的請求">測試連線</button>
@@ -406,9 +414,10 @@
 
   <script src="js/i18n-en.js"></script>
   <script src="js/i18n.js"></script>
-  <script>window.WallI18n.translatePage();</script>
+  <script src="js/translate-page.js"></script>
   <script src="js/zip.js"></script>
   <script src="js/effects.js"></script>
+  <script src="js/vendor/planetarium-player.js"></script>
   <script src="js/shader.js"></script>
   <script src="js/app.js"></script>
   <script src="js/ai/core.js"></script>

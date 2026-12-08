@@ -227,5 +227,47 @@ void main() {
     return /\b(iTime|iTimeDelta|iFrame)\b/.test(codeOf(source));
   }
 
-  window.WallShader = { check, frame, animated, codeOf };
+  /**
+   * The desktop player's cost check (js/vendor/planetarium-player.js, a copy of
+   * desktop-player/player.js), applied before a shader the assistant wrote is used, with the
+   * player's own rules:
+   *  - while / do loops (and sources over its size limit) are refused;
+   *  - loops more than DISABLE_RATIO times over the loop budget are refused too, because the
+   *    player would turn the layer off;
+   *  - loops over the budget are allowed at a lower render scale: sqrt(budget / iterations),
+   *    never below the lowest scale, which is the scale the player would start it at;
+   *  - loops without a constant bound pass with a note (the player watches those at run time).
+   * Returns { scale, notes } (scale is `asked`, lowered if needed); throws an Error whose message
+   * is meant for the model, which then rewrites the shader, and which has `costRefused` set.
+   * Used for every shader that comes from outside the editor's own code: the assistant's and
+   * those in an imported pack.
+   */
+  function costGate(source, asked) {
+    const P = window.PlanetariumPlayer;
+    if (!P || typeof P.checkShaderCost !== 'function') throw new Error('The cost check (js/vendor/planetarium-player.js) is not loaded, so no shader can be accepted.');
+    const refuse = (message) => Object.assign(new Error(message), { costRefused: true });
+    const cost = P.checkShaderCost(source);
+    if (!cost.ok) {
+      throw refuse(`The shader was refused by the desktop player's cost check: ${cost.errors.join('; ')}. Rewrite it and call the tool again.`);
+    }
+    const budget = Math.min(P.LIMITS.loopIterations, P.LIMITS.nestedIterations);
+    if (cost.ratio > P.DISABLE_RATIO) {
+      throw refuse(`The shader's loops run ${cost.worstIterations} times per pixel, ${Math.round(cost.ratio)} times the budget of ${budget}; the player would turn this layer off. Use far fewer iterations (keep loops to a few dozen steps) and call the tool again.`);
+    }
+    const notes = [];
+    let scale = asked;
+    if (cost.overBudget) {
+      const limit = Math.max(P.MIN_SHADER_SCALE, Math.sqrt(1 / cost.ratio));
+      if (scale > limit) {
+        scale = Math.floor(limit * 100) / 100;
+        notes.push(`Its loops run ${cost.worstIterations} times per pixel, over the budget of ${budget}, so render_scale was lowered to ${scale}. Fewer iterations would let it run at full resolution.`);
+      } else {
+        notes.push(`Its loops run ${cost.worstIterations} times per pixel, over the budget of ${budget}; render_scale ${scale} keeps it within what the player allows.`);
+      }
+    }
+    for (const w of cost.warnings) if (/without a constant bound/.test(w)) notes.push(`${w}. The player lowers or turns off a layer whose frames run too long; prefer a constant bound.`);
+    return { scale, notes };
+  }
+
+  window.WallShader = { check, frame, animated, codeOf, costGate };
 })();

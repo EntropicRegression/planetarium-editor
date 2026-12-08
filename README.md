@@ -84,7 +84,7 @@
 
 | 來源 | 需要 | 備註 |
 |---|---|---|
-| Claude(Anthropic) | Anthropic API 金鑰 | 預設 Claude Opus 5.5 |
+| Claude(Anthropic) | Anthropic API 金鑰 | 預設 Claude Opus 5.5;另有 Fable 5.2、Sonnet 5.5、Haiku 5.5 |
 | Gemini(Google) | Gemini API 金鑰 | 預設 Gemini 4 Hydrogen,有免費額度 |
 | OpenAI | OpenAI API 金鑰 | 預設 GPT-6.1 Sol |
 | ChatGPT | 用 ChatGPT 帳號登入 | 用量算在訂閱方案上;需要 `serve.py` |
@@ -92,7 +92,18 @@
 填好之後按「**測試連線**」:它會用你選的來源、模型和金鑰送出一個很小的請求,成功會顯示模型的回覆,
 失敗會顯示原因(金鑰無效、沒有權限、額度用完、模型名稱不存在…)。第一次使用某個來源時建議先測。
 
+模型選單最後一項是「**自訂模型名稱…**」,可以輸入清單以外的模型名稱(例如較新或較舊的模型),
+只接受英文字母、數字和 `. _ - : / @`。名稱打錯時會顯示「找不到這個模型」。
+
+錯誤訊息會分開說明:金鑰無效、沒有權限、速率限制、額度不足或達到用量上限、找不到模型、服務過載、
+服務端錯誤、網路連不上;回覆太長被截斷時,不會執行被截斷的工具呼叫。
+
 金鑰只存在你的瀏覽器(沒勾「記住」的話關閉頁面就清除),只會傳給它所屬的服務。
+Claude 是從頁面直接呼叫 `api.anthropic.com`(官方 SDK 的瀏覽器模式),不經過本機轉送;
+因此金鑰在這個頁面裡看得到,請只在自己的電腦上使用,不要在別人的電腦上勾「記住」。
+頁面的安全政策(`index.html` 裡的 Content-Security-Policy)只允許連到本機和這三家服務
+(`api.anthropic.com`、`generativelanguage.googleapis.com`、`api.openai.com`),也不允許內嵌腳本,
+即使有惡意腳本混進頁面也無法把金鑰送到別處。新增模型來源時要一併把它的網址加進去。
 換來源或模型會開始新的對話,圖層不受影響。面板下方會顯示本次對話用掉的 token 數。
 
 ### 用 ChatGPT 登入
@@ -207,11 +218,21 @@ thumb.jpg         App 桌布庫顯示的縮圖
   `build.rs` 只把 `index.html`、`style.css`、`js/` 內建進程式
 - `啟動編輯器.bat`:Windows 的一鍵啟動器。內容必須維持純 ASCII,cmd 會把批次檔裡的中文解析錯
 - `js/zip.js`:不壓縮的 ZIP 寫入器
-- `js/shader.js`:動態圖層的 WebGL 預覽與編譯檢查
+- `js/shader.js`:動態圖層的 WebGL 預覽與編譯檢查。`costGate` 用桌面播放器的成本檢查審核 AI 寫的 shader:
+  `while` / `do` 迴圈和超過預算 64 倍的迴圈直接退回給 AI 重寫;超過預算(每像素 1024 次)的會降低 render_scale 後套用,
+  並告訴 AI 原因。開啟桌布包時,包裡的 shader 圖層也經過同樣的檢查:不接受的略過,超過預算的降低解析度,
+  兩者都會列在開啟後的提示裡
+- `js/translate-page.js`:翻譯 `index.html` 本身的文字。獨立成檔是因為安全政策不允許內嵌腳本
+- `js/vendor/planetarium-player.js`:`../desktop-player/player.js`(0.3.0)的複本,只用到它的成本檢查。
+  播放器更新時要重新複製;`tests/providers.test.js` 會檢查兩者是否一致
 - `js/effects.js`:動態效果的 shader 原始碼,與 App 內 `assets/effects` 相同;兩邊修改時要同步
 - `js/i18n.js`、`js/i18n-en.js`:介面語言與英文翻譯表。新增或修改介面文字後執行 `node tools/i18n-scan.js`,
   它會列出還沒翻譯的字串和已經沒用到的翻譯
-- `tests/providers.test.js`:三家模型來源與圖片模型的自動化測試,用罐頭回覆,不需要金鑰:`node tests/providers.test.js`
+- `tests/providers.test.js`:三家模型來源(Claude 用打包的官方 SDK 加模擬回應)、圖片模型與 shader 成本檢查的自動化測試,
+  不需要金鑰:`node tests/providers.test.js`
+- `tests/smoke.html`:在頁面裡用腳本化的模型檢查設定畫面(自訂模型、金鑰不寫入儲存)與 AI shader 的成本檢查。
+  需要用 HTTP 提供 repo 根目錄,例如 `node desktop-player/tools/serve.mjs 8791` 後開
+  `http://127.0.0.1:8791/spatial-editor/tests/smoke.html`
 - `docs/ASSET_GENERATION.md`:素材生成的評估與做法
 
 ## 授權

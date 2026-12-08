@@ -23,7 +23,11 @@
 (function () {
   'use strict';
 
-  /** `kind` tells the interface what to say: 'auth' | 'permission' | 'rate' | 'network' | 'request' | 'aborted' | 'other'. */
+  /**
+   * `kind` tells the interface what to say: 'auth' | 'permission' | 'rate' | 'quota' (credit or
+   * spending limit) | 'model' (no such model, or not for this account) | 'overloaded' |
+   * 'server' | 'network' | 'request' | 'aborted' | 'other'.
+   */
   class AiError extends Error {
     constructor(kind, message, status) {
       super(message);
@@ -39,7 +43,9 @@
       : status === 403 ? 'permission'
         : status === 429 ? 'rate'
           : status === 400 || status === 404 || status === 422 ? 'request'
-            : 'other';
+            : status === 529 || status === 503 ? 'overloaded'
+              : status >= 500 ? 'server'
+                : 'other';
     return new AiError(kind, detail || `HTTP ${status}`, status);
   }
 
