@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- Render page for the MCP server's render_preview: draws one frame of the pack at pack/ with
+     the bundled desktop player, reproducibly (no pointer, no drift, the clock stepped at 30 fps).
+     Sets document.title to "DONE" or "ERROR ..." and window.renderInfo. GPL-3.0-or-later. -->
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000;overflow:hidden}#stage{position:absolute;inset:0}</style></head>
+<body><div id="stage"></div>
+<script src="player.js"></script>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const w = Number(q.get('w')) || 1280;
+  const h = Number(q.get('h')) || 720;
+  const stage = document.getElementById('stage');
+  stage.style.cssText = `position:absolute;left:0;top:0;width:${w}px;height:${h}px`;
+  const player = new PlanetariumPlayer.Player(stage, {
+    trackPointer: false, trackClicks: false, ambient: false, tilt: false, preserveDrawingBuffer: true, pauseWhenHidden: false,
+    frameBudgetMs: 0, frameTimeoutMs: 0,
+  });
+  player.pause();
+  try {
+    await player.load('pack/');
+    for (let i = 0; i < 50 && player.canvas.width !== w; i++) await new Promise((r) => setTimeout(r, 20));
+    const t = Number(q.get('t')) || 0;
+    const tilt = { x: Number(q.get('tx')) || 0, y: Number(q.get('ty')) || 0 };
+    const steps = Math.round(t * 30);
+    for (let i = 0; i <= steps; i++) player.renderAt(i / 30, tilt);
+    const scene = player.scene || { layers: [] };
+    window.renderInfo = {
+      warnings: player.warnings.slice(),
+      layers: scene.layers.map((l) => ({ type: l.type || null, disabled: !!l.disabled })),
+    };
+    document.title = 'DONE';
+  } catch (e) {
+    window.renderInfo = { warnings: player.warnings.slice() };
+    document.title = 'ERROR ' + e.message;
+  }
+})();
+</script>
+</body></html>

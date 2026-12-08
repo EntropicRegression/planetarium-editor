@@ -183,7 +183,7 @@
       credential: keyFor(g),
       model: imageModelOf(g),
       prompt: input.prompt,
-      shape: input.shape || 'portrait',
+      shape: input.shape || canvasShape(),
       transparent: !!input.transparent_background,
       references,
     });
@@ -254,20 +254,28 @@
     return error.message && error.kind !== 'aborted' ? `${lead}\n${error.message}` : lead;
   }
 
+  /**
+   * Sends a message to the model and runs the tool loop until it is done. Resolves to what came
+   * of it (used by js/bridge.js, where an outside agent asks for the result): { ok, replies,
+   * tools, notices, error }. The chat panel shows everything as usual.
+   */
   async function send(message) {
     const p = provider();
+    if (running) return { ok: false, error: 'busy', replies: [], tools: [], notices: [] };
     if (!sessionFactory) {
       if (p.credential.kind === 'key' && !keyFor(p)) {
         openSettings();
         toastSettings(t`請先填入${p.credential.label}。`);
-        return;
+        return { ok: false, error: 'not_set_up', replies: [], tools: [], notices: [] };
       }
       if (customModelChosen(p) && !customModelOf(p)) {
         openSettings();
         toastSettings(t`請先填入有效的自訂模型名稱。`);
-        return;
+        return { ok: false, error: 'not_set_up', replies: [], tools: [], notices: [] };
       }
     }
+    const outcome = { ok: true, replies: [], tools: [], notices: [], error: null };
+    capture = outcome;
 
     const parts = [];
     for (const item of attachments) {
@@ -286,13 +294,20 @@
       active.addUser(parts);
       await runLoop(active);
     } catch (error) {
+      outcome.ok = false;
+      outcome.error = error instanceof AI.AiError ? error.kind : 'error';
       if (error instanceof AI.AiError && error.kind === 'aborted') addNotice(t`已停止。`);
       else addNotice(describeError(error), true);
       if (error instanceof AI.AiError && error.kind === 'auth') openSettings();
     } finally {
+      capture = null;
       setRunning(false);
     }
+    return outcome;
   }
+
+  /** While send() runs: where its replies, tool calls and notices are also collected. */
+  let capture = null;
 
   async function runLoop(active) {
     const tools = currentTools();
@@ -301,9 +316,13 @@
       const bubble = addBubble('assistant', '');
       const steps = new Map();
       let reply;
+      let said = '';
       try {
         reply = await active.run({
-          onText: (delta) => bubble.append(delta),
+          onText: (delta) => {
+            said += delta;
+            bubble.append(delta);
+          },
           onToolStart: (id, name) => steps.set(id, addStep(TOOL_LABELS[name] || name)),
           onToolDetail: (id, detail) => steps.has(id) && steps.get(id).detail(detail),
         });
@@ -313,6 +332,7 @@
         throw error;
       }
       bubble.finish();
+      if (capture && said.trim()) capture.replies.push(said.trim());
       usage.input += reply.usage.input;
       usage.output += reply.usage.output;
       renderUsage();
@@ -345,6 +365,7 @@
           continue;
         }
         if (typeof call.input.name === 'string') step.detail(call.input.name);
+        if (capture) capture.tools.push(call.name);
         try {
           results.push({ id: call.id, name: call.name, isError: false, parts: await runTool(call.name, call.input) });
           step.done(true);
@@ -457,6 +478,7 @@
   }
 
   function addNotice(message, isError) {
+    if (capture) capture.notices.push(isError ? `error: ${message}` : message);
     const el = document.createElement('div');
     el.className = `chat-notice${isError ? ' error' : ''}`;
     el.textContent = message;
@@ -578,6 +600,14 @@
     renderAttachments();
   }
 
+  /** 'portrait', 'square' or 'landscape': the shape of the editor's canvas. */
+  function canvasShape() {
+    const state = window.spatialEditor && window.spatialEditor.state;
+    if (!state || !state.canvasW || !state.canvasH) return 'portrait';
+    if (state.canvasW === state.canvasH) return 'square';
+    return state.canvasW > state.canvasH ? 'landscape' : 'portrait';
+  }
+
   // ---------------------------------------------------------------- prompt templates
   // Ready-made requests with 〔blanks〕 to fill in. The built-in ones encode what works well with
   // the tools (one layer at a time, say where and how big, ask for a self-check); the person can
@@ -587,8 +617,12 @@
   function builtInTemplates() {
     return [
       {
-        title: t`從零生成整張桌布`,
+        title: t`從零生成手機桌布`,
         text: t`請畫一張〔主題,例如:雨後的老街〕的空間桌布。\n- 畫風:〔扁平插畫/像素風/低多邊形〕,色調以〔主色〕為主,帶一點〔點綴色〕。\n- 時間與氣氛:〔黃昏、安靜〕。\n- 由遠到近:遠景是〔山、天際線…〕,中景是〔主體,最醒目的地標〕,近景是〔前景物件〕。\n- 其他一定要有的東西:〔地標或物件〕。\n- 請分成 5–7 個由遠到近的圖層,主體放在畫面中段偏下,上方三分之一保持簡單(會放時鐘)。\n- 不要出現文字和商標。\n畫完請檢視整體與左右傾斜的畫面,有破綻就修正。`,
+      },
+      {
+        title: t`從零生成電腦桌布(16:9)`,
+        text: t`請先把畫布設成 1920×1080,畫一張〔主題,例如:雨後的老街〕的電腦桌布。\n- 畫風:〔扁平插畫/像素風/低多邊形〕,色調以〔主色〕為主,帶一點〔點綴色〕。\n- 時間與氣氛:〔黃昏、安靜〕。\n- 由遠到近:遠景是〔山、天際線…〕,中景是〔主體,最醒目的地標〕,近景是〔前景物件〕。\n- 請分成 5–7 個由遠到近的圖層。地平線、地面和天際線要畫滿整個寬度,不要把直式構圖橫向拉寬。\n- 主體放在畫面中間偏右、高度 15%–85% 之間:左側有桌面圖示,底部有工作列,21:9 螢幕會裁掉上下各約 12%。\n- 視差強度設 0.07 左右,最近的圖層外圈 10% 不要放重要的東西。\n- 不要出現文字和商標。\n畫完請檢視整體與上下左右傾斜的畫面,有破綻就修正。`,
       },
       {
         title: t`依參考圖重畫單一圖層`,
@@ -605,6 +639,10 @@
       {
         title: t`調整色調與氣氛`,
         text: t`請把整體色調改成〔例如:清晨的冷藍帶一點粉橘〕,時間感改成〔清晨/正午/黃昏/深夜〕。\n- 所有圖層的造型與位置都不要動,只改顏色、明暗與光源方向。\n- 遠的圖層要比近的圖層淡、對比低。\n改完請檢視整體畫面,確認各圖層的色調一致。`,
+      },
+      {
+        title: t`檢查電腦桌布的版面`,
+        text: t`請不要改畫風,只檢查這張電腦桌布的版面並修正:\n1. 畫布是不是橫式 16:9;不是的話先告訴我,不要自己改。\n2. 主體是否避開左側的桌面圖示(左邊約 10%)和底部的工作列(約 5%),並落在高度 15%–85% 之間(21:9 螢幕會裁掉上下各約 12%)。\n3. 向左、向右、向上、向下傾斜到底時,邊緣有沒有露出空白,最近的圖層有沒有把重要的東西推出畫面。\n逐一修正,每修一處再檢視一次。最後列出修了哪些地方。`,
       },
       {
         title: t`檢查視差並修正破綻`,
@@ -1118,6 +1156,15 @@
     get session() {
       return session;
     },
+    /** True while a message is being answered. */
+    isRunning: () => running,
+    /** Whether a model and its key (or sign-in) are set, without revealing either. */
+    isReady() {
+      const p = provider();
+      return !!sessionFactory || ((p.credential.kind !== 'key' || !!keyFor(p)) && !(customModelChosen(p) && !customModelOf(p)));
+    },
+    /** The tools the model gets, for an outside agent to call the same way (js/bridge.js). */
+    toolList: () => currentTools().map(({ name, description, parameters }) => ({ name, description, parameters })),
     /** Pass (options) -> session to script the model; pass null to use the real provider. */
     setSessionFactory(factory) {
       sessionFactory = factory;

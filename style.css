@@ -558,3 +558,12 @@ select.small { padding: 4px 8px; font-size: 13px; }
 .app-mode .paint-side { width: auto; max-height: 38vh; }
 .app-mode .paint-main { min-height: 40vh; }
 .app-mode .paint-keys { display: none; }
+
+/* ---- outside agents through MCP (js/bridge.js) ---- */
+#bridgeBtn.bridge-wait { border-color: var(--accent, #8b7cf6); }
+#bridgeBtn.bridge-on { background: #1f5a3c; border-color: #3c8a58; color: #e8fff0; }
+.bridge-code-row { display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; flex-wrap: wrap; }
+.bridge-code { font: 600 22px/1.2 ui-monospace, Consolas, monospace; letter-spacing: 0.12em; padding: 6px 14px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; user-select: all; }
+.bridge-status { margin: 8px 0 0; font-size: 13px; }
+.bridge-status[data-kind="connected"] { color: #8affb0; }
+.bridge-setup { display: block; padding: 6px 8px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line); font-size: 12px; word-break: break-all; user-select: all; }

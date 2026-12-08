@@ -78,6 +78,17 @@ struct Shared {
     store: tokio::sync::Mutex<()>,
 }
 
+impl Shared {
+    /// Where the installer put the MCP server (mcp/server.mjs among the program's resources), so
+    /// the page can show the command that registers it. None when running from a build folder
+    /// without it.
+    fn mcp_server(&self) -> Option<String> {
+        let file = self.app.path().resource_dir().ok()?.join("mcp").join("server.mjs");
+        let shown = file.to_string_lossy().trim_start_matches(r"\\?\").to_owned();
+        file.is_file().then_some(shown)
+    }
+}
+
 type Store = Map<String, Value>;
 
 pub fn start(app: AppHandle, listener: TcpListener, port: u16) {
@@ -567,7 +578,7 @@ async fn handle(State(shared): State<Arc<Shared>>, method: Method, uri: Uri, hea
         }
         let openai = path.strip_prefix("/api/openai").filter(|rest| rest.starts_with("/v1/"));
         return match (method.as_str(), path) {
-            ("GET", "/api/status") => send_json(StatusCode::OK, json!({ "helper": true, "desktop": true, "openai": shared.session_status() })),
+            ("GET", "/api/status") => send_json(StatusCode::OK, json!({ "helper": true, "desktop": true, "openai": shared.session_status(), "mcp_server": shared.mcp_server() })),
             ("POST", "/api/openai/signin") => match shared.start_sign_in().await {
                 Ok(url) => {
                     let opened = open::that_detached(&url).is_ok();

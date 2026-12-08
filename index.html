@@ -4,10 +4,13 @@
   <meta charset="utf-8">
   <!-- Where the page may load from and send to. Keys go only to the three model services below,
        so a script injected into the page could not send them anywhere else. Keep in step with
-       js/ai/*.js when a service is added. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob: https://api.anthropic.com https://generativelanguage.googleapis.com https://api.openai.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+       js/ai/*.js when a service is added. 127.0.0.1:8767 is the MCP bridge (js/bridge.js), which
+       the page talks to only while the person allows it. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob: https://api.anthropic.com https://generativelanguage.googleapis.com https://api.openai.com http://127.0.0.1:*; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>空間桌布編輯器</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -33,6 +36,7 @@
     <button id="saveProjectBtn">儲存專案</button>
     <button id="exportImageBtn" title="把靜止時的畫面存成一張 PNG">匯出預覽圖</button>
     <button id="exportBtn" class="primary app-keep">匯出桌布包 .zip</button>
+    <button id="bridgeBtn" title="讓 Claude Code 等外部 AI 代理(透過 MCP)操作這個編輯器">外部代理</button>
     <button id="langBtn" title="Language" aria-label="Language"></button>
     <button id="helpBtn" title="操作說明與快捷鍵 (?)" aria-label="操作說明與快捷鍵">?</button>
   </header>
@@ -164,6 +168,7 @@
           <button class="suggestion" type="button" data-suggest="日落時的海邊,遠方有燈塔,近處有棕櫚樹的剪影">日落海邊、燈塔與棕櫚樹剪影</button>
           <button class="suggestion" type="button" data-suggest="像素風的雪山夜景,滿天星星,山腳有一間亮著燈的小木屋">像素風雪山夜景與小木屋</button>
           <button class="suggestion" type="button" data-suggest="霧氣瀰漫的竹林,晨光從上方灑下來,用柔和的綠色調">霧中竹林與晨光</button>
+          <button class="suggestion" type="button" data-suggest="電腦桌布(橫式 16:9):夜晚的港口城市,遠方的天空有煙火,近處是碼頭的欄杆和路燈">電腦桌布:夜晚港口與煙火</button>
         </div>
       </div>
 
@@ -361,6 +366,31 @@
     </div>
   </dialog>
 
+  <dialog id="bridgeDialog" class="dialog" aria-labelledby="bridgeTitle">
+    <h2 id="bridgeTitle" class="dialog-title">外部 AI 代理</h2>
+    <section class="dialog-section">
+      <p class="hint">讓 Claude Code 等支援 MCP 的 AI 代理操作這個編輯器:用和內建 AI 助手相同的工具新增、修改圖層、檢視畫面,也能開啟和儲存桌布包。設定方式見 mcp/README.md。</p>
+      <label class="toggle"><input id="bridgeEnable" type="checkbox"> 允許外部代理連線到這個編輯器</label>
+      <p class="hint">只連到這台電腦的 127.0.0.1:<span id="bridgePort"></span>。每次開啟編輯器都會關閉,要用時再勾選。</p>
+      <div id="bridgeSetupRow" hidden>
+        <p class="hint">MCP 伺服器已隨編輯器安裝(需要 Node.js 18 以上)。在 Claude Code 註冊一次,把最後的資料夾換成你放桌布包的專案資料夾:</p>
+        <code id="bridgeSetup" class="bridge-setup"></code>
+      </div>
+      <div id="bridgeCodeRow" class="bridge-code-row" hidden>
+        <span class="hint">配對碼(告訴代理,它要用這組碼連線):</span>
+        <code id="bridgeCode" class="bridge-code"></code>
+      </div>
+      <p id="bridgeStatus" class="bridge-status" aria-live="polite"></p>
+    </section>
+    <section class="dialog-section">
+      <label class="toggle"><input id="bridgePrompt" type="checkbox"> 也允許它對內建 AI 助手下指令</label>
+      <p class="hint">內建助手會用你在「AI 設定」選的模型與金鑰執行,費用算在你的帳號。代理拿不到金鑰,只會收到助手的回覆。</p>
+    </section>
+    <div class="dialog-actions">
+      <button id="bridgeDone" class="primary" type="button">完成</button>
+    </div>
+  </dialog>
+
   <dialog id="helpDialog" class="dialog" aria-labelledby="helpTitle">
     <h2 id="helpTitle" class="dialog-title">操作說明</h2>
     <section class="dialog-section">
@@ -428,5 +458,6 @@
   <script src="js/annotate.js"></script>
   <script src="js/paint.js"></script>
   <script src="js/phone.js"></script>
+  <script src="js/bridge.js"></script>
 </body>
 </html>

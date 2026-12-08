@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- Opens the desktop (16:9) sample packs in the editor, the way "開啟專案" opens a pack .zip, and
+     exports them again. Needs the repository root served over HTTP, for example
+     desktop-player/tools/serve.mjs:
+       http://127.0.0.1:8791/spatial-editor/tests/desktop-packs.html?pack=night-balcony
+     ?pack= picks one of desktop-player/samples (default: all of them); ?phone=1 uses the phone
+     editions in app/src/main/assets/samples instead, for comparison. The title ends up
+     "DONE pass=N fail=M"; the page lists what the editor made of each pack. GPL-3.0-or-later. -->
+<html><head><meta charset="utf-8"><style>body{font:13px monospace;margin:8px} iframe{width:1280px;height:720px;border:1px solid #888}</style></head>
+<body>
+<pre id="out"></pre>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+(async () => {
+  const query = new URLSearchParams(location.search);
+  const packs = query.get('pack') ? [query.get('pack')] : ['night-balcony', 'dunes', 'plasma', 'ripple'];
+  const root = query.get('phone') ? '../../app/src/main/assets/samples/' : '../../desktop-player/samples/';
+  const lines = [];
+  let pass = 0, fail = 0;
+  const check = (name, ok, detail) => { ok ? pass++ : fail++; lines.push(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? '  (' + detail + ')' : ''}`); };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const frame = document.getElementById('app');
+  await new Promise((r) => frame.addEventListener('load', r, { once: true }));
+  const w = frame.contentWindow;
+  for (let i = 0; i < 50 && !w.spatialEditor; i++) await wait(100);
+  const E = w.spatialEditor;
+
+  for (const name of packs) {
+    const base = `${root}${name}/`;
+    const manifest = await (await fetch(base + 'manifest.json')).json();
+    // Every file the manifest refers to: layer sources, sprite strips and channel pictures.
+    const names = new Set(['manifest.json']);
+    for (const l of manifest.layers) {
+      names.add(l.src);
+      for (const s of l.sprites || []) names.add(s.src);
+      for (const c of l.channels || []) if (c && c !== 'self') names.add(c);
+    }
+    const files = [];
+    for (const n of names) files.push({ name: n, data: new Uint8Array(await (await fetch(base + n)).arrayBuffer()) });
+    let notes = null;
+    let error = null;
+    try {
+      notes = await E.loadPack(w.WallZip.makeZip(files));
+    } catch (e) {
+      error = e.message;
+    }
+    const s = E.state;
+    if (error) {
+      check(`${name}: opens in the editor`, false, error);
+      continue;
+    }
+    check(`${name}: opens in the editor`, true, `${s.layers.length} layers`);
+    lines.push(`     notes: ${notes.length ? notes.join(' / ') : '(none)'}`);
+    const want = manifest.canvas || null;
+    check(`${name}: canvas kept`, !want || (s.canvasW === want.width && s.canvasH === want.height), `${s.canvasW}x${s.canvasH}`);
+    if (manifest.parallax) check(`${name}: parallax kept`, s.strength === manifest.parallax.strength && s.focus === manifest.parallax.focus, `strength ${s.strength}, focus ${s.focus}`);
+    // Export it again and look at what comes out.
+    try {
+      const out = await w.WallZip.readZip(await E.buildPackZip());
+      const m = JSON.parse(new TextDecoder().decode(out.find((f) => f.name === 'manifest.json').data));
+      check(`${name}: exports again with the same canvas`, !want || (m.canvas && m.canvas.width === want.width && m.canvas.height === want.height),
+        `${m.canvas ? m.canvas.width + 'x' + m.canvas.height : 'no canvas'}, ${m.layers.length} layers: ${m.layers.map((l) => l.type).join(',')}`);
+    } catch (e) {
+      check(`${name}: exports again`, false, e.message);
+    }
+    await wait(300);
+  }
+  document.getElementById('out').textContent = lines.join('\n');
+  console.log(lines.join('\n'));
+  document.title = `DONE pass=${pass} fail=${fail}`;
+})().catch((e) => { document.getElementById('out').textContent = String(e.stack || e); document.title = 'ERROR ' + e; });
+</script>
+</body></html>

@@ -95,6 +95,8 @@ test('core: tool set and prompt depend on image generation', () => {
   assert(tools.some((t) => t.name === 'generate_image'));
   assert(!AI.systemPrompt({}).includes('generate_image'));
   assert(system.includes('generate_image'));
+  // Desktop (landscape) rules: icons on the left, taskbar, 21:9 crop, stronger parallax.
+  assert(system.includes('# Desktop wallpapers (landscape canvas)') && system.includes('1920×1080') && system.includes('0.07'));
   for (const tool of tools) {
     assert.strictEqual(tool.parameters.type, 'object', tool.name);
     for (const key of tool.parameters.required || []) assert(tool.parameters.properties[key], `${tool.name}.${key}`);

@@ -17,6 +17,10 @@
     ['1440 × 3200', 1440, 3200],
     ['1440 × 3120', 1440, 3120],
     ['1080 × 1920', 1080, 1920],
+    // Desktop wallpapers (16:9), for the desktop player.
+    [t`1920 × 1080(電腦)`, 1920, 1080],
+    [t`2560 × 1440(電腦)`, 2560, 1440],
+    [t`3840 × 2160(電腦)`, 3840, 2160],
     [t`自訂`, 0, 0],
   ];
   /** Height in pixels of the working copies used for the previews. */
@@ -2093,10 +2097,17 @@
 
   // ---------------------------------------------------------------- sample scene
 
-  /** A small finished scene, so a first-time visitor has something to tilt and take apart. */
+  /**
+   * A small finished scene, so a first-time visitor has something to tilt and take apart. Laid
+   * out for the canvas: on a portrait or square canvas `u` is the width, as it always was; on a
+   * landscape one it is the width of a phone-shaped strip, so the sun and the trees keep their
+   * size and the trees fill the width instead of spreading out.
+   */
   async function loadSample() {
     const W = state.canvasW;
     const H = state.canvasH;
+    const wide = W > H;
+    const u = wide ? H * 0.45 : W;
     const svg = (body) => `<svg xmlns="${SVG_NS}" viewBox="0 0 ${W} ${H}">${body}</svg>`;
     /** A ridge line from left to right: a closed shape from `top` (fraction of H) down to the bottom. */
     const ridge = (top, rough, seed, fill) => {
@@ -2119,16 +2130,22 @@
       return `<path d="${d}" fill="${fill}"/><rect x="${x - size * 0.035}" y="${base - size * 0.22}" width="${size * 0.07}" height="${size * 0.24}" fill="${fill}"/>`;
     };
     let trees = '';
-    for (let i = 0; i < 9; i++) trees += pine(W * (-0.02 + i * 0.13 + (i % 3) * 0.02), H * (0.83 + (i % 2) * 0.03), H * (0.2 + (i % 4) * 0.035), '#0e1424');
-    const stars = Array.from({ length: 70 }, (_, i) => {
-      const x = (i * 197.3) % W;
-      const y = ((i * 331.7) % (H * 0.42));
+    const treeCount = Math.max(9, Math.ceil((1.12 * W) / (0.13 * u)));
+    for (let i = 0; i < treeCount; i++) trees += pine(-0.02 * W + (i * 0.13 + (i % 3) * 0.02) * u, H * (0.83 + (i % 2) * 0.03), H * (0.2 + (i % 4) * 0.035), '#0e1424');
+    const stars = Array.from({ length: Math.round((70 * W) / u) }, (_, i) => {
+      // The first 70 as they always were; past that (a wide canvas) the same pattern would line up
+      // into streaks, so the rest are scattered by a hash.
+      const scatter = (k) => { const v = Math.sin(i * k) * 43758.5453; return v - Math.floor(v); };
+      const x = i < 70 ? (i * 197.3) % W : scatter(12.9898) * W;
+      const y = i < 70 ? ((i * 331.7) % (H * 0.42)) : scatter(78.233) * H * 0.42;
       return `<circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${1.5 + (i % 3)}" fill="#fff" opacity="${0.35 + (i % 5) * 0.12}"/>`;
     }).join('');
 
     state.name = t`範例・黃昏山谷`;
+    // A desktop: the mouse tilts about 40% as far as a phone, so the parallax is stronger.
+    if (wide) state.strength = 0.07;
     const layers = [
-      [t`天空`, 1, `<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#141a3c"/><stop offset="0.45" stop-color="#5a3a78"/><stop offset="0.7" stop-color="#e0785a"/><stop offset="1" stop-color="#f6c070"/></linearGradient><radialGradient id="sun"><stop offset="0" stop-color="#fff3c8"/><stop offset="0.35" stop-color="#ffd27a" stop-opacity="0.9"/><stop offset="1" stop-color="#ffb060" stop-opacity="0"/></radialGradient></defs><rect width="${W}" height="${H}" fill="url(#sky)"/>${stars}<circle cx="${W * 0.62}" cy="${H * 0.6}" r="${W * 0.42}" fill="url(#sun)"/><circle cx="${W * 0.62}" cy="${H * 0.6}" r="${W * 0.085}" fill="#fff3c8"/>`],
+      [t`天空`, 1, `<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#141a3c"/><stop offset="0.45" stop-color="#5a3a78"/><stop offset="0.7" stop-color="#e0785a"/><stop offset="1" stop-color="#f6c070"/></linearGradient><radialGradient id="sun"><stop offset="0" stop-color="#fff3c8"/><stop offset="0.35" stop-color="#ffd27a" stop-opacity="0.9"/><stop offset="1" stop-color="#ffb060" stop-opacity="0"/></radialGradient></defs><rect width="${W}" height="${H}" fill="url(#sky)"/>${stars}<circle cx="${W * 0.62}" cy="${H * 0.6}" r="${u * 0.42}" fill="url(#sun)"/><circle cx="${W * 0.62}" cy="${H * 0.6}" r="${u * 0.085}" fill="#fff3c8"/>`],
       [t`遠山`, 0.8, ridge(0.6, 0.035, 1.3, '#7a5a8c')],
       [t`中景山丘`, 0.55, ridge(0.69, 0.03, 4.1, '#3f3a66')],
       [t`近丘`, 0.3, ridge(0.79, 0.022, 2.2, '#1f2444')],
